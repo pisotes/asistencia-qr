@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lista de Asistencia con QR</title>
+  <style>
+    :root {
+      font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;
+      --primary: #2563eb;
+      --primary-light: #e0eaff;
+      --danger: #ef4444;
+      --bg: #f3f4f6;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px;
+    }
+    header {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+    header img {
+      max-height: 60px;
+      margin-bottom: 8px;
+    }
+    h1 {
+      font-size: 1.6rem;
+      margin: 0;
+      color: #1f2937;
+    }
+    p.lead {
+      margin: 8px 0 0;
+      color: #4b5563;
+    }
+    .container {
+      width: 100%;
+      max-width: 960px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .card {
+      background: #fff;
+      padding: 16px;
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+    }
+    label {
+      font-weight: 600;
+      margin-top: 8px;
+      display: block;
+      color: #374151;
+    }
+    input[type=text], input[type=number] {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      margin-top: 4px;
+    }
+    button {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    button.primary { background: var(--primary); color: #fff; }
+    button.primary:hover { background: #1e4ed8; }
+    button.ghost { background: var(--primary-light); color: var(--primary); }
+    button.danger { background: var(--danger); color: #fff; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: left; }
+    .flex { display: flex; gap: 8px; flex-wrap: wrap; }
+    .qr-wrap { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    .qr-wrap img { width: 120px; height: 120px; border-radius: 8px; background: #fff; padding: 6px; }
+    .badge { display: inline-block; padding: 6px 8px; border-radius: 999px; background: var(--primary-light); color: var(--primary); font-weight: 700; font-size: 0.85rem; }
+    @media (max-width: 600px) {
+      .qr-wrap { flex-direction: column; align-items: flex-start; }
+      .flex { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="https://upload.wikimedia.org/wikipedia/commons/a/a7/React-icon.svg" alt="Logo">
+    <h1>Lista de Asistencia con QR</h1>
+    <p class="lead">Escanea el QR, escribe tu nombre y número. ¡Listo!</p>
+  </header>
+
+  <div class="container">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <div>
+          <strong>URL del formulario</strong>
+          <p style="color:#6b7280;font-size:0.9rem">Comparte o genera QR para esta URL</p>
+        </div>
+        <div class="badge" id="statusBadge">Modo: Local</div>
+      </div>
+
+      <div style="margin-top:10px">
+        <input id="urlInput" type="text" readonly>
+        <div class="flex" style="margin-top:8px">
+          <button id="copyUrl" class="primary">Copiar URL</button>
+          <button id="generateQR" class="ghost">Generar QR</button>
+          <button id="clearStorage" class="danger">Borrar registros</button>
+        </div>
+      </div>
+      <div style="margin-top:12px" id="qrArea"></div>
+    </div>
+
+    <div class="card">
+      <form id="attendanceForm">
+        <label for="name">Nombre completo</label>
+        <input id="name" type="text" placeholder="Ej. Juan Pérez" required>
+
+        <label for="number">Número (matrícula / empleado / teléfono)</label>
+        <input id="number" type="text" inputmode="numeric" placeholder="Ej. 12345" required>
+
+        <div class="flex" style="margin-top:12px">
+          <button type="submit" class="primary">Registrar</button>
+          <button type="button" id="clearForm" class="ghost">Limpiar</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <strong>Registros</strong>
+        <div class="flex">
+          <button id="exportCsv" class="ghost">Exportar CSV</button>
+          <button id="downloadJson" class="ghost">Exportar JSON</button>
+        </div>
+      </div>
+
+      <div style="overflow:auto;max-height:340px;margin-top:8px">
+        <table id="recordsTable">
+          <thead><tr><th>Fecha</th><th>Nombre</th><th>Número</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const WEBHOOK_URL = '';
+    const $ = id => document.getElementById(id);
+    const storageKey = 'asistencia_qr_registros_v1';
+
+    function loadRecords(){ try{ return JSON.parse(localStorage.getItem(storageKey)||'[]'); }catch(e){ return []; }}
+    function saveRecords(records){ localStorage.setItem(storageKey, JSON.stringify(records)); }
+    function renderRecords(){
+      const tbody = document.querySelector('#recordsTable tbody');
+      tbody.innerHTML = '';
+      loadRecords().slice().reverse().forEach(r=>{
+        const tr=document.createElement('tr');
+        tr.innerHTML=`<td>${r.date}</td><td>${r.name}</td><td>${r.number}</td>`;
+        tbody.appendChild(tr);
+      });
+      $('statusBadge').textContent = WEBHOOK_URL? 'Modo: Remoto':'Modo: Local';
+    }
+
+    $('attendanceForm').addEventListener('submit', async e=>{
+      e.preventDefault();
+      const name=$('name').value.trim(), number=$('number').value.trim();
+      if(!name||!number) return alert('Completa los campos');
+      const rec={date:new Date().toLocaleString(), name, number};
+      const records=loadRecords(); records.push(rec); saveRecords(records); renderRecords();
+      if(WEBHOOK_URL){ fetch(WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,number})}); }
+      $('attendanceForm').reset();
+      alert('Asistencia registrada');
+    });
+
+    $('clearForm').onclick=()=>$('attendanceForm').reset();
+    $('clearStorage').onclick=()=>{ if(confirm('¿Borrar registros locales?')){ localStorage.removeItem(storageKey); renderRecords(); }}
+
+    $('exportCsv').onclick=()=>{
+      const recs=loadRecords();
+      if(!recs.length) return alert('Sin registros');
+      const csv=['Fecha,Nombre,Número',...recs.map(r=>`"${r.date}","${r.name}","${r.number}"`)].join('\n');
+      const blob=new Blob([csv],{type:'text/csv'});
+      const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='asistencia.csv'; a.click();
+    };
+
+    $('downloadJson').onclick=()=>{
+      const blob=new Blob([JSON.stringify(loadRecords(),null,2)],{type:'application/json'});
+      const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='asistencia.json'; a.click();
+    };
+
+    $('copyUrl').onclick=()=>navigator.clipboard.writeText($('urlInput').value).then(()=>alert('URL copiada'));
+    $('generateQR').onclick=()=>{
+      const url=$('urlInput').value;
+      $('qrArea').innerHTML=`<div class="qr-wrap"><img src="https://chart.googleapis.com/chart?chs=300x300&cht=qr&chl=${encodeURIComponent(url)}"><div><strong>Escanea para abrir</strong><div>${url}</div></div></div>`;
+    };
+
+    (function init(){ $('urlInput').value=window.location.href; renderRecords(); })();
+  </script>
+</body>
+</html>
